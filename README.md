@@ -1,0 +1,248 @@
+# MunimAgentic
+
+An agentic ledger ("Munim / Khata") AI system built in Python using **LangChain v1**, **LangGraph**, **Pydantic v2**, and **Ollama** (with pluggable LLM and database provider interfaces).
+
+It accepts natural-language ledger commands alongside an ASR/NLU `confidence` score (`0.0` to `1.0`), enforces low-confidence human confirmation via LangGraph `interrupt()` + middleware guardrails, disambiguates fuzzy user matches (e.g., `"naman"` vs `"raman"`), and outputs a **deterministic JSON** envelope (`AgentResponse`).
+
+---
+
+## Key Features
+
+- **Natural Language Ledger Operations**:
+  - `"add 500 rs to Naman's account"`, `"Naman borrowed 200 for lunch"` -> `borrow_money`
+  - `"received 300 from Naman"`, `"Naman returned 300"` -> `return_money`
+  - `"show all records"`, `"show all records for Naman"`, date-filtered queries -> `get_record`
+  - `"show balance"`, `"show balance of Naman"` -> `get_balance`
+- **Pluggable `LedgerProvider` Protocol**: Tool calls delegate directly to your backend/DB provider (`user_exists`, `create_user`, `borrow_money`, `return_money`, `get_record`, `get_balance`). Includes `InMemoryLedgerProvider` out of the box.
+- **Confidence-Aware Guardrails**:
+  - `ConfidenceGuardMiddleware` intercepts mutating tools (`borrow_money`, `return_money`, `create_user`) whenever `confidence < low_confidence_threshold` and blocks execution until `confirm(...)` succeeds.
+  - `confirm(question, options, reason)` pauses execution via LangGraph `interrupt()` and resumes cleanly via `MunimAgent.resume(thread_id, selection)`.
+- **Fuzzy Name Disambiguation**: `user_exists(name)` returns all close matches above `fuzzy_match_threshold` (e.g., both `Naman` and `Raman`) so ambiguous or low-confidence inputs trigger confirmation.
+- **Deterministic JSON Output**: `AgentResponse` merges structured `AgentOutcome` metadata with verified tool calls (`actions_taken`) and authoritative tool payloads (`data`)—no hallucinated numbers.
+
+---
+
+## Balance Sign Convention
+
+| Balance Value | `direction` | Meaning |
+| --- | --- | --- |
+| `balance > 0` | `"owes_you"` | The user owes you money (`borrow_money` adds `+amount`). |
+| `balance < 0` | `"you_owe"` | You owe the user / advance credit (`return_money` subtracts `-amount`). |
+| `balance == 0` | `"settled"` | Account is settled. |
+
+---
+
+## Setup & Installation
+
+```powershell
+# 1. Create and activate virtual environment
+python -m venv .venv
+.venv\Scripts\Activate.ps1
+
+# 2. Install package with dev dependencies
+pip install -e ".[dev]"
+
+# 3. Copy environment template (optional)
+copy .env.example .env
+```
+
+### Local Ollama Setup (Default LLM)
+
+```powershell
+ollama serve
+ollama pull qwen2.5:7b
+```
+
+Run the interactive CLI demo:
+
+```powershell
+python examples\cli_demo.py
+```
+
+---
+
+## Tools Reference
+
+| Tool | Arguments | Purpose |
+| --- | --- | --- |
+| `user_exists` | `name: str` | Fuzzy-match a user against the ledger and return candidate scores. |
+| `create_user` | `name: str` | Create a new user account with `0.0` initial balance. |
+| `confirm` | `question: str, options: list[str], reason: str` | Pause the agent via LangGraph `interrupt()` for user confirmation/disambiguation. |
+| `borrow_money` | `name: str, amount: float, reason: str \| None` | Add `+amount` to the user's tab. |
+| `return_money` | `name: str, amount: float, reason: str \| None` | Subtract `-amount` from the user's tab. |
+| `get_record` | `names: list[str] \| None, start_date: str \| None, end_date: str \| None` | Fetch transaction records (all users if `names` is empty/omitted, optional `YYYY-MM-DD` range). |
+| `get_balance` | `names: list[str] \| None` | Fetch current balances (all users if `names` is empty/omitted). |
+
+---
+
+## Plugging in Your Own Provider & LLM
+
+```python
+from munim_agent import LedgerProvider, MunimAgent, MunimConfig
+
+class MySqlLedgerProvider:
+    # Implement user_exists, create_user, borrow_money, return_money, get_record, get_balance
+    ...
+
+provider: LedgerProvider = MySqlLedgerProvider()
+
+# Default: local Ollama via MunimConfig
+agent = MunimAgent(provider=provider, config=MunimConfig(model_name="qwen2.5:7b"))
+
+# Or pass any LangChain BaseChatModel (e.g., ChatOpenAI, ChatGoogleGenerativeAI)
+# agent = MunimAgent(provider=provider, model=custom_chat_model)
+
+res = agent.process("add 500 rs to naman's account", confidence=0.55)
+print(res.to_json())
+
+if res.status == "needs_confirmation":
+    res = agent.resume(thread_id=res.thread_id, selection="Naman")
+    print(res.to_json())
+```
+
+---
+
+## Hinglish Support
+
+The system prompt includes romanized Hinglish vocabulary, Hindi number words (`sau`, `do sau`, `paanch sau`, `dedh sau`, `dhai sau`, `hazaar`, `lakh`), relative date resolution (`aaj`, `kal`, `is mahine`), and few-shot tool-calling examples:
+
+- `"Naman ko 500 rs diye chai ke liye"` -> `borrow_money(name="Naman", amount=500, reason="chai")`
+- `"Raman se do sau mile"` -> `return_money(name="Raman", amount=200)`
+- `"Priya ke khate me 1000 likh do"` -> `borrow_money(name="Priya", amount=1000)`
+- `"Amit ne 300 wapas kar diye"` -> `return_money(name="Amit", amount=300)`
+- `"Naman ka hisaab dikhao"` -> `get_record(names=["Naman"])`
+- `"sabka balance batao"` -> `get_balance(names=None)`
+
+**Caveats**:
+- `summary` and `confirm` questions mirror the user's language (Hinglish in -> Hinglish out), while deterministic JSON enum fields (`status`, `action`) always remain English.
+- Romanized Hinglish is targeted; Devanagari script is not specifically handled.
+- For noisy or complex Hinglish inputs with local Ollama, a larger model such as `qwen2.5:14b` is recommended over `qwen2.5:7b`.
+
+---
+
+## Connecting Your Own Tool-Provider API
+
+All HTTP endpoint URLs and headers live in a single configurable file: [`ledger_api.yaml`](ledger_api.yaml).
+
+To enable the HTTP provider, set `MUNIM_LEDGER_PROVIDER=http` (and optionally `MUNIM_LEDGER_API_CONFIG=ledger_api.yaml` and `LEDGER_API_TOKEN=...` in `.env`) and use `build_provider(config)` or `HttpLedgerProvider.from_yaml("ledger_api.yaml")`.
+
+- `${VAR}` placeholders in `base_url` and `headers` are expanded from environment variables / `.env`. Any header whose `${VAR}` is unset or empty is automatically omitted.
+- Path templates support `{param}` placeholders (e.g. `/users/{name}/balance`), which are URL-encoded and stripped from the query string / JSON body.
+
+### Default Endpoint Contract
+
+| Operation | Method & Path | Request Params / Body | Expected JSON Response Schema |
+| --- | --- | --- | --- |
+| `user_exists` | `GET /users/search` | Query: `name=<str>` | `UserExistsResult` (`query`, `status`, `matches`, `needs_confirmation`) |
+| `create_user` | `POST /users` | Body: `{"name": "<str>"}` | `CreateUserResult` (`created`, `name`, `balance`, `message`) |
+| `borrow_money` | `POST /transactions/borrow` | Body: `{"name", "amount", "reason"?}` | `TransactionRecord` (`id`, `name`, `type`, `amount`, `reason`, `timestamp`, `balance_after`) |
+| `return_money` | `POST /transactions/return` | Body: `{"name", "amount", "reason"?}` | `TransactionRecord` |
+| `get_record` | `GET /records` | Query: `names` (repeated, omitted for all), `start_date`?, `end_date`? | `GetRecordsResult` (`names`, `start_date`, `end_date`, `count`, `records`) |
+| `get_balance` | `GET /balances` | Query: `names` (repeated, omitted for all) | `GetBalanceResult` (`names`, `balances`, `total_balance`) |
+
+### HTTP Error Mapping
+
+- `404` -> `KeyError` (user/resource not found, returned to the agent as a structured tool error)
+- `400`, `409`, `422` -> `ValueError` (validation/conflict error, returned to the agent as a structured tool error)
+- Any other non-2xx status or transport/JSON error -> `LedgerProviderError` (captured by tools as a structured error so `actions_taken[i].success` is `false` without crashing the agent)
+
+---
+
+## Mock Server
+
+A stdlib reference server implementing all 6 routes in `ledger_api.yaml` is included at `examples/mock_ledger_server.py`:
+
+```powershell
+# Terminal 1: start the mock ledger API on http://127.0.0.1:8000/api
+.venv\Scripts\python.exe examples\mock_ledger_server.py
+
+# Terminal 2: point the CLI at the HTTP provider
+$env:MUNIM_LEDGER_PROVIDER="http"
+.venv\Scripts\python.exe examples\cli_demo.py
+```
+
+---
+
+## Example Deterministic JSON Output
+
+### Paused for Low-Confidence Disambiguation
+
+```json
+{
+  "status": "needs_confirmation",
+  "thread_id": "2c8c2a60-...",
+  "input": {
+    "text": "add 500 rs to naman's account",
+    "confidence": 0.55,
+    "confidence_level": "low"
+  },
+  "action": "confirmation_required",
+  "summary": "Multiple matching accounts found and input confidence is low. Please confirm who should receive +500 Rs.",
+  "confirmation": {
+    "question": "Multiple matching accounts found and input confidence is low. Please confirm who should receive +500 Rs.",
+    "options": ["Naman", "Raman", "Cancel"],
+    "reason": "low_confidence"
+  },
+  "actions_taken": [
+    {
+      "tool": "user_exists",
+      "args": {"name": "naman"},
+      "result": {
+        "query": "naman",
+        "status": "exact_match",
+        "matches": [
+          {"name": "Naman", "score": 1.0},
+          {"name": "Raman", "score": 0.8}
+        ],
+        "needs_confirmation": false
+      },
+      "success": true
+    }
+  ],
+  "data": null,
+  "error": null
+}
+```
+
+### Completed After `agent.resume(thread_id, "Naman")`
+
+```json
+{
+  "status": "completed",
+  "thread_id": "2c8c2a60-...",
+  "input": {
+    "text": "add 500 rs to naman's account",
+    "confidence": 0.55,
+    "confidence_level": "low"
+  },
+  "action": "borrow_money",
+  "summary": "Added 500.0 Rs to Naman's account.",
+  "confirmation": null,
+  "actions_taken": ["..."],
+  "data": {
+    "confirmation_result": {
+      "confirmed": true,
+      "cancelled": false,
+      "selected_option": "Naman"
+    },
+    "transaction": {
+      "id": "txn_0001",
+      "name": "Naman",
+      "type": "borrow",
+      "amount": 500.0,
+      "reason": null,
+      "timestamp": "2026-12-09T10:15:00Z",
+      "balance_after": 500.0
+    }
+  },
+  "error": null
+}
+```
+
+---
+
+## Running Tests
+
+```powershell
+.venv\Scripts\python.exe -m pytest -v
+```
