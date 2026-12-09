@@ -25,6 +25,128 @@ def _clamp01(value: float) -> float:
     return max(0.0, min(1.0, float(value)))
 
 
+_DEVANAGARI_VOWELS: dict[str, str] = {
+    "अ": "a", "आ": "aa", "इ": "i", "ई": "ee", "उ": "u", "ऊ": "oo",
+    "ऋ": "ri", "ए": "e", "ऐ": "ai", "ओ": "o", "औ": "au", "ऑ": "o", "ऍ": "e",
+}
+
+_DEVANAGARI_MATRAS: dict[str, str] = {
+    "ा": "aa", "ि": "i", "ी": "ee", "ु": "u", "ू": "oo",
+    "ृ": "ri", "े": "e", "ै": "ai", "ो": "o", "ौ": "au", "ॉ": "o", "ॅ": "e",
+}
+
+_DEVANAGARI_NUKTA_CONSONANTS: dict[str, str] = {
+    "क़": "q", "ख़": "kh", "ग़": "gh", "ज़": "z",
+    "ड़": "r", "ढ़": "rh", "फ़": "f", "च़": "ch",
+}
+
+_DEVANAGARI_CONSONANTS: dict[str, str] = {
+    "क": "k", "ख": "kh", "ग": "g", "घ": "gh", "ङ": "ng",
+    "च": "ch", "छ": "chh", "ज": "j", "झ": "jh", "ञ": "ny",
+    "ट": "t", "ठ": "th", "ड": "d", "ढ": "dh", "ण": "n",
+    "त": "t", "थ": "th", "द": "d", "ध": "dh", "न": "n",
+    "प": "p", "फ": "ph", "ब": "b", "भ": "bh", "म": "m",
+    "य": "y", "र": "r", "ल": "l", "व": "v",
+    "श": "sh", "ष": "sh", "स": "s", "ह": "h",
+    "ळ": "l", "क़": "q", "ख़": "kh", "ग़": "gh",
+    "ज़": "z", "ड़": "r", "ढ़": "rh", "फ़": "f", "य़": "y",
+}
+
+_DEVANAGARI_DIGITS: dict[str, str] = {
+    "०": "0", "१": "1", "२": "2", "३": "3", "४": "4",
+    "५": "5", "६": "6", "७": "7", "८": "8", "९": "9",
+}
+
+_VIRAMA = "्"
+_NUKTA = "़"
+_NASAL_MARKS = {"ं", "ँ"}
+_VISARGA = "ः"
+
+
+def _has_devanagari(text: str) -> bool:
+    return any("\u0900" <= ch <= "\u097f" for ch in text)
+
+
+def _is_devanagari_letter_or_mark(ch: str) -> bool:
+    return "\u0900" <= ch <= "\u097f" and ch not in {"।", "॥"} and ch not in _DEVANAGARI_DIGITS
+
+
+def _devanagari_to_roman(text: str) -> str:
+    """Deterministically transliterate Devanagari script into readable Roman Hinglish."""
+    if not _has_devanagari(text):
+        return text
+
+    out: list[str] = []
+    n = len(text)
+    i = 0
+    while i < n:
+        ch = text[i]
+
+        if ch in _DEVANAGARI_DIGITS:
+            out.append(_DEVANAGARI_DIGITS[ch])
+            i += 1
+            continue
+
+        if ch in {"।", "॥"}:
+            out.append(".")
+            i += 1
+            continue
+
+        if ch in _DEVANAGARI_VOWELS:
+            out.append(_DEVANAGARI_VOWELS[ch])
+            i += 1
+            continue
+
+        if ch in _NASAL_MARKS:
+            out.append("n")
+            i += 1
+            continue
+
+        if ch == _VISARGA:
+            out.append("h")
+            i += 1
+            continue
+
+        # Check consonant + optional nukta
+        cons: str | None = None
+        step = 1
+        if i + 1 < n and text[i + 1] == _NUKTA and text[i : i + 2] in _DEVANAGARI_NUKTA_CONSONANTS:
+            cons = _DEVANAGARI_NUKTA_CONSONANTS[text[i : i + 2]]
+            step = 2
+        elif ch in _DEVANAGARI_CONSONANTS:
+            cons = _DEVANAGARI_CONSONANTS[ch]
+            if i + 1 < n and text[i + 1] == _NUKTA:
+                step = 2
+
+        if cons is not None:
+            out.append(cons)
+            j = i + step
+            if j < n and text[j] == _VIRAMA:
+                i = j + 1
+                continue
+            if j < n and text[j] in _DEVANAGARI_MATRAS:
+                out.append(_DEVANAGARI_MATRAS[text[j]])
+                i = j + 1
+                continue
+            # Inherent schwa 'a': suppress at word-end (or before punctuation/space)
+            has_next_letter = j < n and _is_devanagari_letter_or_mark(text[j])
+            if has_next_letter:
+                out.append("a")
+            i = j
+            continue
+
+        if ch in _DEVANAGARI_MATRAS:
+            out.append(_DEVANAGARI_MATRAS[ch])
+            i += 1
+            continue
+
+        if ch not in {_VIRAMA, _NUKTA}:
+            out.append(ch)
+        i += 1
+
+    return "".join(out)
+
+
 class STTError(Exception):
     """Raised when speech-to-text initialization or transcription fails."""
 
@@ -51,6 +173,10 @@ class STTConfig(BaseModel):
         default="auto",
         description="Default language when caller omits lang ('auto', 'hi', 'hinglish', 'en').",
     )
+    romanize_devanagari: bool = Field(
+        default=True,
+        description="Transliterate any Devanagari characters in Whisper output to Roman script.",
+    )
     preload: bool = Field(
         default=False,
         description="When True, eager-load the Whisper model during service warmup.",
@@ -70,6 +196,9 @@ class STTConfig(BaseModel):
             vad_filter=_parse_bool(os.getenv("MUNIM_STT_VAD_FILTER"), defaults.vad_filter),
             hinglish_prompt=os.getenv("MUNIM_STT_HINGLISH_PROMPT", defaults.hinglish_prompt),
             default_lang=os.getenv("MUNIM_STT_DEFAULT_LANG", defaults.default_lang),
+            romanize_devanagari=_parse_bool(
+                os.getenv("MUNIM_STT_ROMANIZE_DEVANAGARI"), defaults.romanize_devanagari
+            ),
             preload=_parse_bool(os.getenv("MUNIM_STT_PRELOAD"), defaults.preload),
         )
 
@@ -160,13 +289,14 @@ class WhisperTranscriber:
         self._get_model()
 
     def _normalize_lang(self, lang: str | None) -> tuple[str | None, str | None]:
+        prompt = self.config.hinglish_prompt or None
         if lang is None:
-            return None, None
+            return None, prompt
         cleaned = lang.strip().lower()
         if not cleaned or cleaned == "auto":
-            return None, None
+            return None, prompt
         if cleaned in {"hi", "hinglish"}:
-            return "hi", self.config.hinglish_prompt
+            return "hi", prompt
         if cleaned == "en":
             return "en", None
         return cleaned, None
@@ -212,6 +342,12 @@ class WhisperTranscriber:
             raise STTError(f"Transcription failed: {exc}") from exc
 
         transcript = " ".join(texts).strip()
+        if self.config.romanize_devanagari and _has_devanagari(transcript):
+            transcript = _devanagari_to_roman(transcript)
+            shaky = [
+                ShakyWord(word=_devanagari_to_roman(item.word), probability=item.probability)
+                for item in shaky
+            ]
         word_conf = _clamp01(sum(word_probs) / len(word_probs)) if word_probs else 0.0
         seg_conf = _clamp01(sum(seg_probs) / len(seg_probs)) if seg_probs else 0.0
         confidence = round(_clamp01((word_conf + seg_conf) / 2), 3) if transcript else 0.0

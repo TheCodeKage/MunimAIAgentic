@@ -140,6 +140,23 @@ def test_build_chat_model_forwards_gemini_options(monkeypatch: pytest.MonkeyPatc
         "thinking_budget": 0,
     }
 
+    captured.clear()
+    cfg_v3 = MunimConfig(
+        provider="google_genai",
+        model_name="gemini-3.5-flash-lite",
+        temperature=0.0,
+        llm_max_retries=2,
+        llm_thinking_level="minimal",
+    )
+    build_chat_model(cfg_v3)
+    assert captured == {
+        "model": "gemini-3.5-flash-lite",
+        "model_provider": "google_genai",
+        "temperature": 0.0,
+        "max_retries": 2,
+        "thinking_config": {"thinking_level": "minimal"},
+    }
+
 
 def test_api_uses_stt_default_lang_when_omitted() -> None:
     seen_langs: list[str | None] = []

@@ -45,7 +45,11 @@ class MunimConfig(BaseModel):
     llm_thinking_budget: int | None = Field(
         default=None,
         ge=0,
-        description="Optional thinking_budget passed to Google Gemini models (0 disables thinking).",
+        description="Optional thinking_budget passed to Gemini 2.5 models (0 disables thinking).",
+    )
+    llm_thinking_level: str | None = Field(
+        default=None,
+        description="Optional Gemini 3.x thinking level ('minimal', 'low', 'medium', 'high').",
     )
     low_confidence_threshold: float = Field(
         default=0.75,
@@ -96,6 +100,7 @@ class MunimConfig(BaseModel):
         load_dotenv(dotenv_path=dotenv_path)
         defaults = cls()
         raw_provider_class = (os.getenv("MUNIM_LEDGER_PROVIDER_CLASS") or "").strip() or None
+        raw_thinking_level = (os.getenv("MUNIM_LLM_THINKING_LEVEL") or "").strip().lower() or None
         raw_initial_users = os.getenv("MUNIM_INITIAL_USERS")
         return cls(
             provider=os.getenv("MUNIM_PROVIDER", defaults.provider),
@@ -104,6 +109,7 @@ class MunimConfig(BaseModel):
             temperature=float(os.getenv("MUNIM_TEMPERATURE", str(defaults.temperature))),
             llm_max_retries=_parse_optional_int(os.getenv("MUNIM_LLM_MAX_RETRIES")),
             llm_thinking_budget=_parse_optional_int(os.getenv("MUNIM_LLM_THINKING_BUDGET")),
+            llm_thinking_level=raw_thinking_level,
             low_confidence_threshold=float(
                 os.getenv("MUNIM_LOW_CONFIDENCE_THRESHOLD", str(defaults.low_confidence_threshold))
             ),

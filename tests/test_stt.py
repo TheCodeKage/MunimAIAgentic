@@ -74,11 +74,34 @@ def test_whisper_transcriber_auto_and_english_prompts() -> None:
     transcriber.transcribe("c.ogg", lang=None)
 
     assert fake_model.calls[0]["language"] is None
-    assert fake_model.calls[0]["initial_prompt"] is None
+    assert fake_model.calls[0]["initial_prompt"] == transcriber.config.hinglish_prompt
     assert fake_model.calls[1]["language"] == "en"
     assert fake_model.calls[1]["initial_prompt"] is None
     assert fake_model.calls[2]["language"] is None
-    assert fake_model.calls[2]["initial_prompt"] is None
+    assert fake_model.calls[2]["initial_prompt"] == transcriber.config.hinglish_prompt
+
+
+def test_whisper_transcriber_romanizes_devanagari_fallback() -> None:
+    seg = SimpleNamespace(
+        text="नमन के नाम पे सो रुपे उदा च़ादे दूद के",
+        avg_logprob=math.log(0.7),
+        words=[
+            SimpleNamespace(word=" नमन", probability=0.85),
+            SimpleNamespace(word=" सो", probability=0.39),
+        ],
+    )
+    info = SimpleNamespace(duration=5.4, language="hi", language_probability=0.8)
+    fake_model = FakeWhisperModel(segments=[seg], info=info)
+    transcriber = WhisperTranscriber(config=STTConfig(shaky_threshold=0.5), model=fake_model)
+
+    res = transcriber.transcribe("hindi.ogg", lang="auto")
+    assert not any("\u0900" <= ch <= "\u097f" for ch in res.transcript)
+    assert "naman" in res.transcript
+    assert "naam" in res.transcript
+    assert "ke" in res.transcript
+    assert len(res.low_confidence_words) == 1
+    assert not any("\u0900" <= ch <= "\u097f" for ch in res.low_confidence_words[0].word)
+    assert res.low_confidence_words[0].word == "so"
 
 
 def test_whisper_transcriber_silence_returns_zero_confidence() -> None:

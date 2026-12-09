@@ -24,8 +24,11 @@ def build_chat_model(config: MunimConfig) -> BaseChatModel:
     kwargs: dict[str, Any] = {"temperature": config.temperature}
     if config.llm_max_retries is not None:
         kwargs["max_retries"] = config.llm_max_retries
-    if provider in {"google_genai", "google-genai"} and config.llm_thinking_budget is not None:
-        kwargs["thinking_budget"] = config.llm_thinking_budget
+    if provider in {"google_genai", "google-genai"}:
+        if config.llm_thinking_level:
+            kwargs["thinking_config"] = {"thinking_level": config.llm_thinking_level}
+        elif config.llm_thinking_budget is not None:
+            kwargs["thinking_budget"] = config.llm_thinking_budget
 
     return init_chat_model(
         model=config.model_name,
