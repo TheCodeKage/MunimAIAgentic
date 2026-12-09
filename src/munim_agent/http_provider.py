@@ -13,8 +13,9 @@ import yaml
 from dotenv import load_dotenv
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
-from munim_agent.provider import LedgerProviderError
+from munim_agent.provider import LedgerProviderError, normalize_confirm_decision
 from munim_agent.schemas import (
+    ConfirmResult,
     CreateUserResult,
     GetBalanceResult,
     GetRecordsResult,
@@ -29,16 +30,18 @@ REQUIRED_ENDPOINTS = (
     "return_money",
     "get_record",
     "get_balance",
+    "confirm",
 )
 
 _PATH_PLACEHOLDER_RE = re.compile(r"\{([a-zA-Z_][a-zA-Z0-9_]*)\}")
 
 
 class EndpointConfig(BaseModel):
-    """HTTP method and relative path for a single ledger operation."""
+    """HTTP method, relative path, and optional timeout for a single ledger operation."""
 
     method: Literal["GET", "POST", "PUT", "PATCH", "DELETE"] = "GET"
     path: str = Field(..., min_length=1)
+    timeout_seconds: float | None = Field(default=None, gt=0.0)
 
 
 def _expand_header_value(raw: str) -> str | None:
@@ -170,6 +173,8 @@ class HttpLedgerProvider:
                 request_kwargs["params"] = remaining
         else:
             request_kwargs["json"] = remaining
+        if endpoint.timeout_seconds is not None:
+            request_kwargs["timeout"] = endpoint.timeout_seconds
 
         try:
             response = self._client.request(
@@ -248,3 +253,16 @@ class HttpLedgerProvider:
         args: dict[str, Any] = {"names": cleaned_names or None}
         data = self._request("get_balance", args)
         return self._validate_response("get_balance", GetBalanceResult, data)
+
+    def confirm(
+        self,
+        question: str,
+        options: list[str],
+        reason: str = "clarification",
+    ) -> ConfirmResult:
+        data = self._request(
+            "confirm",
+            {"question": question, "options": options, "reason": reason},
+        )
+        validated = self._validate_response("confirm", ConfirmResult, data)
+        return normalize_confirm_decision(validated)

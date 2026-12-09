@@ -7,7 +7,22 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from munim_agent.provider import InMemoryLedgerProvider
+from munim_agent.provider import ConfirmHandler, InMemoryLedgerProvider
+
+
+def _stdin_confirm_handler(question: str, options: list[str], reason: str) -> str:
+    print(f"\n[Mock Server Confirm] ({reason}): {question}")
+    for idx, opt in enumerate(options, start=1):
+        print(f"  [{idx}] {opt}")
+    while True:
+        raw = input("Select option (number or text): ").strip()
+        if not raw:
+            continue
+        if raw.isdigit():
+            index = int(raw) - 1
+            if 0 <= index < len(options):
+                return options[index]
+        return raw
 
 
 def make_handler(provider: InMemoryLedgerProvider) -> type[BaseHTTPRequestHandler]:
@@ -83,6 +98,19 @@ def make_handler(provider: InMemoryLedgerProvider) -> type[BaseHTTPRequestHandle
                         reason=body.get("reason"),
                     )
                     self._send_json(200, result.model_dump())
+                elif parsed.path == "/api/confirm":
+                    question = str(body.get("question", ""))
+                    raw_options = body.get("options")
+                    if not isinstance(raw_options, list) or not raw_options:
+                        raise ValueError("options must be a non-empty list.")
+                    options = [str(opt) for opt in raw_options]
+                    reason = str(body.get("reason") or "clarification")
+                    result = provider.confirm(
+                        question=question,
+                        options=options,
+                        reason=reason,
+                    )
+                    self._send_json(200, result.model_dump())
                 else:
                     self._send_json(404, {"detail": f"Unknown route: {parsed.path}"})
             except KeyError as exc:
@@ -97,16 +125,18 @@ def make_server(
     host: str = "127.0.0.1",
     port: int = 8000,
     provider: InMemoryLedgerProvider | None = None,
+    confirm_handler: ConfirmHandler | None = None,
 ) -> ThreadingHTTPServer:
     """Create a ThreadingHTTPServer exposing the default ledger_api.yaml routes."""
     resolved_provider = provider or InMemoryLedgerProvider(
-        initial_users=["Naman", "Raman", "Priya", "Amit"]
+        initial_users=["Naman", "Raman", "Priya", "Amit"],
+        confirm_handler=confirm_handler,
     )
     return ThreadingHTTPServer((host, port), make_handler(resolved_provider))
 
 
 def main() -> None:
-    server = make_server()
+    server = make_server(confirm_handler=_stdin_confirm_handler)
     host, port = server.server_address
     print(f"Mock ledger API listening on http://{host}:{port}/api")
     print("Seeded users: Naman, Raman, Priya, Amit")

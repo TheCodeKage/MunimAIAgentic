@@ -7,10 +7,10 @@ from typing import Any
 
 from langchain.tools import BaseTool, ToolRuntime, tool
 from langchain_core.messages import ToolMessage
-from langgraph.types import Command, interrupt
+from langgraph.types import Command
 from pydantic import BaseModel, Field, field_validator
 
-from munim_agent.provider import LedgerProvider, LedgerProviderError
+from munim_agent.provider import LedgerProvider, LedgerProviderError, normalize_confirm_decision
 
 
 def _coerce_names(value: Any) -> list[str] | None:
@@ -96,20 +96,6 @@ def _error_json(exc: Exception) -> str:
     )
 
 
-def _is_cancelled_decision(decision: Any) -> bool:
-    if decision is None:
-        return True
-    if isinstance(decision, str):
-        return decision.strip().lower() in {"cancel", "cancelled", "no", "abort", "none"}
-    if isinstance(decision, dict):
-        if decision.get("cancelled"):
-            return True
-        choice = decision.get("selected_option") or decision.get("choice")
-        if isinstance(choice, str) and choice.strip().lower() in {"cancel", "cancelled", "no", "abort", "none"}:
-            return True
-    return False
-
-
 def build_tools(provider: LedgerProvider) -> list[BaseTool]:
     """Create LangChain tools backed by the provided LedgerProvider."""
 
@@ -136,30 +122,34 @@ def build_tools(provider: LedgerProvider) -> list[BaseTool]:
         reason: str = "clarification",
         runtime: ToolRuntime = None,  # type: ignore[assignment]
     ) -> Command:
-        """Pause execution and ask the human user to confirm or disambiguate between options."""
-        decision = interrupt(
-            {
-                "question": question,
-                "options": options,
-                "reason": reason,
-            }
-        )
-        cancelled = _is_cancelled_decision(decision)
-        payload = {
-            "confirmed": not cancelled,
-            "cancelled": cancelled,
-            "selected_option": decision,
-        }
+        """Ask the tool provider to confirm or disambiguate between options with the user."""
+        try:
+            raw_result = provider.confirm(question=question, options=options, reason=reason)
+        except (ValueError, KeyError, LedgerProviderError) as exc:
+            return Command(
+                update={
+                    "messages": [
+                        ToolMessage(
+                            content=_error_json(exc),
+                            tool_call_id=runtime.tool_call_id,
+                            name="confirm",
+                        )
+                    ],
+                    "user_confirmed": False,
+                }
+            )
+
+        result = normalize_confirm_decision(raw_result)
         return Command(
             update={
                 "messages": [
                     ToolMessage(
-                        content=json.dumps(payload),
+                        content=result.model_dump_json(),
                         tool_call_id=runtime.tool_call_id,
                         name="confirm",
                     )
                 ],
-                "user_confirmed": not cancelled,
+                "user_confirmed": result.confirmed and not result.cancelled,
             }
         )
 

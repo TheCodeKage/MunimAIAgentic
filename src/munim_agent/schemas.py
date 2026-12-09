@@ -85,6 +85,14 @@ class ConfirmationRequest(BaseModel):
     reason: str
 
 
+class ConfirmResult(BaseModel):
+    """Result returned by a provider's confirm operation."""
+
+    confirmed: bool
+    cancelled: bool = False
+    selected_option: str | None = None
+
+
 class ActionRecord(BaseModel):
     """Trace of a single tool invocation executed during the turn."""
 

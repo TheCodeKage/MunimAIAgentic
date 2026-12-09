@@ -4,10 +4,13 @@ from __future__ import annotations
 
 from datetime import date, datetime, timezone
 from difflib import SequenceMatcher
-from typing import Protocol, runtime_checkable
+from typing import Any, Callable, Protocol, runtime_checkable
+
+from langgraph.types import interrupt
 
 from munim_agent.schemas import (
     BalanceEntry,
+    ConfirmResult,
     CreateUserResult,
     GetBalanceResult,
     GetRecordsResult,
@@ -44,9 +47,58 @@ class LedgerProvider(Protocol):
     def get_balance(self, names: list[str] | None = None) -> GetBalanceResult:
         """Fetch current balances for specific users (or all)."""
 
+    def confirm(
+        self,
+        question: str,
+        options: list[str],
+        reason: str = "clarification",
+    ) -> ConfirmResult:
+        """Prompt the user to confirm or disambiguate between options."""
+
 
 class LedgerProviderError(Exception):
     """Raised when a ledger provider backend or network call fails."""
+
+
+ConfirmHandler = Callable[[str, list[str], str], "ConfirmResult | dict[str, Any] | str | None"]
+
+_CANCEL_TOKENS = frozenset({"cancel", "cancelled", "no", "abort", "none"})
+
+
+def _is_cancel_token(value: Any) -> bool:
+    return isinstance(value, str) and value.strip().lower() in _CANCEL_TOKENS
+
+
+def normalize_confirm_decision(decision: Any) -> ConfirmResult:
+    """Normalize a raw provider or interrupt confirmation response into ConfirmResult."""
+    if isinstance(decision, ConfirmResult):
+        if decision.cancelled or not decision.confirmed or _is_cancel_token(decision.selected_option):
+            return ConfirmResult(
+                confirmed=False,
+                cancelled=True,
+                selected_option=decision.selected_option,
+            )
+        return decision
+
+    if isinstance(decision, dict):
+        selected = decision.get("selected_option")
+        if selected is None:
+            selected = decision.get("choice")
+        selected_str = str(selected) if selected is not None else None
+        cancelled = bool(decision.get("cancelled", False))
+        confirmed = bool(decision.get("confirmed", not cancelled and selected_str is not None))
+        if cancelled or not confirmed or _is_cancel_token(selected_str):
+            return ConfirmResult(confirmed=False, cancelled=True, selected_option=selected_str)
+        return ConfirmResult(confirmed=True, cancelled=False, selected_option=selected_str)
+
+    if decision is None or _is_cancel_token(decision):
+        return ConfirmResult(
+            confirmed=False,
+            cancelled=True,
+            selected_option=str(decision) if decision is not None else None,
+        )
+
+    return ConfirmResult(confirmed=True, cancelled=False, selected_option=str(decision))
 
 
 def _normalize(value: str) -> str:
@@ -82,9 +134,11 @@ class InMemoryLedgerProvider:
         initial_users: list[str] | None = None,
         fuzzy_match_threshold: float = 0.65,
         exact_match_threshold: float = 0.95,
+        confirm_handler: ConfirmHandler | None = None,
     ) -> None:
         self.fuzzy_match_threshold = fuzzy_match_threshold
         self.exact_match_threshold = exact_match_threshold
+        self._confirm_handler = confirm_handler
         self._users: dict[str, str] = {}
         self._balances: dict[str, float] = {}
         self._records: list[TransactionRecord] = []
@@ -92,6 +146,24 @@ class InMemoryLedgerProvider:
 
         for user in initial_users or []:
             self.create_user(user)
+
+    def confirm(
+        self,
+        question: str,
+        options: list[str],
+        reason: str = "clarification",
+    ) -> ConfirmResult:
+        """Ask for confirmation via confirm_handler, or LangGraph interrupt if none is set."""
+        if self._confirm_handler is not None:
+            return normalize_confirm_decision(self._confirm_handler(question, options, reason))
+        decision = interrupt(
+            {
+                "question": question,
+                "options": options,
+                "reason": reason,
+            }
+        )
+        return normalize_confirm_decision(decision)
 
     @staticmethod
     def _similarity(query: str, candidate: str) -> float:

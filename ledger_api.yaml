@@ -13,3 +13,4 @@ endpoints:
   return_money: { method: POST, path: "/transactions/return" } # body: {name, amount, reason}
   get_record:   { method: GET,  path: "/records" }             # query: names (repeated), start_date, end_date
   get_balance:  { method: GET,  path: "/balances" }            # query: names (repeated)
+  confirm:      { method: POST, path: "/confirm", timeout_seconds: 120 } # body: {question, options, reason}

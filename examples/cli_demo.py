@@ -28,9 +28,18 @@ def _prompt_confirmation(options: list[str]) -> str:
         return choice_raw
 
 
+def _cli_confirm_handler(question: str, options: list[str], reason: str) -> str:
+    print(f"\n[Provider Confirm] ({reason}): {question}")
+    return _prompt_confirmation(options)
+
+
 def main() -> None:
     config = MunimConfig.from_env()
-    provider = build_provider(config, initial_users=["Naman", "Raman", "Priya", "Amit"])
+    provider = build_provider(
+        config,
+        initial_users=["Naman", "Raman", "Priya", "Amit"],
+        confirm_handler=_cli_confirm_handler,
+    )
     agent = MunimAgent(provider=provider, config=config)
 
     print("MunimAgentic Interactive Ledger CLI")

@@ -40,6 +40,7 @@ endpoints:
   return_money: {{ method: POST, path: "/transactions/return" }}
   get_record:   {{ method: GET,  path: "/records" }}
   get_balance:  {{ method: GET,  path: "/balances" }}
+  confirm:      {{ method: POST, path: "/confirm", timeout_seconds: 120 }}
 {extra_endpoints}
 """,
         encoding="utf-8",
@@ -56,6 +57,7 @@ def test_yaml_loading_env_expansion_and_missing_endpoints(
     cfg = LedgerApiConfig.from_yaml(yaml_path)
     assert cfg.headers["Authorization"] == "Bearer abc"
     assert cfg.headers["X-Client"] == "munim"
+    assert cfg.endpoints["confirm"].timeout_seconds == 120
 
     monkeypatch.delenv("LEDGER_API_TOKEN", raising=False)
     cfg_no_token = LedgerApiConfig.from_yaml(yaml_path)
@@ -66,20 +68,26 @@ def test_yaml_loading_env_expansion_and_missing_endpoints(
     cfg_empty_token = LedgerApiConfig.from_yaml(yaml_path)
     assert "Authorization" not in cfg_empty_token.headers
 
-    bad_yaml = tmp_path / "bad.yaml"
-    bad_yaml.write_text(
+    # Missing confirm endpoint fails validation
+    missing_confirm_yaml = tmp_path / "missing_confirm.yaml"
+    missing_confirm_yaml.write_text(
         """
 base_url: "http://example.test/api"
 endpoints:
-  user_exists: { method: GET, path: "/users/search" }
+  user_exists:  { method: GET,  path: "/users/search" }
+  create_user:  { method: POST, path: "/users" }
+  borrow_money: { method: POST, path: "/transactions/borrow" }
+  return_money: { method: POST, path: "/transactions/return" }
+  get_record:   { method: GET,  path: "/records" }
+  get_balance:  { method: GET,  path: "/balances" }
 """,
         encoding="utf-8",
     )
-    with pytest.raises(ValidationError, match="create_user"):
-        LedgerApiConfig.from_yaml(bad_yaml)
+    with pytest.raises(ValidationError, match="confirm"):
+        LedgerApiConfig.from_yaml(missing_confirm_yaml)
 
 
-def test_http_provider_all_six_operations(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_http_provider_all_seven_operations(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("LEDGER_API_TOKEN", raising=False)
     cfg = LedgerApiConfig.from_yaml(_write_yaml(tmp_path))
     recorded: list[httpx.Request] = []
@@ -156,6 +164,18 @@ def test_http_provider_all_six_operations(tmp_path: Path, monkeypatch: pytest.Mo
                     "total_balance": 300.0,
                 },
             )
+        if request.method == "POST" and path == "/api/confirm":
+            assert json.loads(request.content) == {
+                "question": "Did you mean Naman or Raman?",
+                "options": ["Naman", "Raman", "Cancel"],
+                "reason": "low_confidence",
+            }
+            timeout_ext = request.extensions.get("timeout", {})
+            assert timeout_ext.get("read") == 120
+            return httpx.Response(
+                200,
+                json={"confirmed": True, "cancelled": False, "selected_option": "Raman"},
+            )
         raise AssertionError(f"Unexpected request: {request.method} {request.url}")
 
     client = httpx.Client(transport=httpx.MockTransport(handler), base_url=cfg.base_url)
@@ -167,7 +187,10 @@ def test_http_provider_all_six_operations(tmp_path: Path, monkeypatch: pytest.Mo
     assert provider.return_money("Naman", 200).balance_after == 300.0
     assert provider.get_record(names=["Naman", "Raman"], start_date="2026-12-01", end_date="2026-12-09").count == 0
     assert provider.get_balance(names=[]).total_balance == 300.0
-    assert len(recorded) == 6
+    confirm_res = provider.confirm("Did you mean Naman or Raman?", ["Naman", "Raman", "Cancel"], reason="low_confidence")
+    assert confirm_res.confirmed is True
+    assert confirm_res.selected_option == "Raman"
+    assert len(recorded) == 7
 
 
 def test_http_provider_path_placeholder_encoding(tmp_path: Path) -> None:
@@ -182,6 +205,7 @@ endpoints:
   return_money: { method: POST, path: "/transactions/return" }
   get_record:   { method: GET,  path: "/records" }
   get_balance:  { method: GET,  path: "/users/{name}/balance" }
+  confirm:      { method: POST, path: "/confirm" }
 """,
         encoding="utf-8",
     )
@@ -236,26 +260,36 @@ def test_http_provider_error_mapping(tmp_path: Path) -> None:
         p_bad_shape.get_balance()
 
 
-def test_agent_with_http_provider_success_and_500_error(tmp_path: Path) -> None:
+def test_agent_with_http_provider_low_confidence_confirm_and_error(tmp_path: Path) -> None:
     cfg = LedgerApiConfig.from_yaml(_write_yaml(tmp_path))
 
-    def ok_handler(request: httpx.Request) -> httpx.Response:
+    def low_conf_handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/api/users/search":
             return httpx.Response(
                 200,
                 json={
-                    "query": "Naman",
+                    "query": "naman",
                     "status": "exact_match",
-                    "matches": [{"name": "Naman", "score": 1.0}],
+                    "matches": [
+                        {"name": "Naman", "score": 1.0},
+                        {"name": "Raman", "score": 0.8},
+                    ],
                     "needs_confirmation": False,
                 },
             )
+        if request.url.path == "/api/confirm":
+            return httpx.Response(
+                200,
+                json={"confirmed": True, "selected_option": "Raman"},
+            )
         if request.url.path == "/api/transactions/borrow":
+            body = json.loads(request.content)
+            assert body["name"] == "Raman"
             return httpx.Response(
                 200,
                 json={
                     "id": "txn_0001",
-                    "name": "Naman",
+                    "name": "Raman",
                     "type": "borrow",
                     "amount": 500.0,
                     "reason": "chai",
@@ -265,64 +299,85 @@ def test_agent_with_http_provider_success_and_500_error(tmp_path: Path) -> None:
             )
         raise AssertionError(f"Unexpected {request.url}")
 
-    ok_provider = HttpLedgerProvider(
+    provider = HttpLedgerProvider(
         api_config=cfg,
-        client=httpx.Client(transport=httpx.MockTransport(ok_handler), base_url=cfg.base_url),
+        client=httpx.Client(transport=httpx.MockTransport(low_conf_handler), base_url=cfg.base_url),
     )
-    ok_model = FakeToolCallingChatModel(
+    model = FakeToolCallingChatModel(
         responses=[
-            AIMessage(content="", tool_calls=[tool_call("c1", "user_exists", {"name": "Naman"})]),
+            AIMessage(content="", tool_calls=[tool_call("c1", "user_exists", {"name": "naman"})]),
             AIMessage(
                 content="",
-                tool_calls=[tool_call("c2", "borrow_money", {"name": "Naman", "amount": 500, "reason": "chai"})],
+                tool_calls=[
+                    tool_call(
+                        "c2",
+                        "confirm",
+                        {
+                            "question": "Naman ya Raman?",
+                            "options": ["Naman", "Raman", "Cancel"],
+                            "reason": "low_confidence",
+                        },
+                    )
+                ],
             ),
             AIMessage(
                 content="",
-                tool_calls=[outcome_call("c3", "completed", "borrow_money", "Naman ke khate me 500 rs jod diye.")],
+                tool_calls=[tool_call("c3", "borrow_money", {"name": "Raman", "amount": 500, "reason": "chai"})],
+            ),
+            AIMessage(
+                content="",
+                tool_calls=[outcome_call("c4", "completed", "borrow_money", "Raman ke khate me 500 rs jod diye.")],
             ),
         ]
     )
-    res = MunimAgent(provider=ok_provider, model=ok_model).process(
-        "Naman ko 500 rs diye chai ke liye", confidence=0.95
+    res = MunimAgent(provider=provider, model=model).process(
+        "naman ko 500 rs diye chai ke liye", confidence=0.55
     )
     assert res.status == "completed"
+    assert res.action == "borrow_money"
     assert res.data is not None
+    assert res.data["confirmation_result"]["selected_option"] == "Raman"
+    assert res.data["transaction"]["name"] == "Raman"
     assert res.data["transaction"]["balance_after"] == 500.0
 
-    def fail_500_handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/api/users/search":
-            return httpx.Response(
-                200,
-                json={
-                    "query": "Naman",
-                    "status": "exact_match",
-                    "matches": [{"name": "Naman", "score": 1.0}],
-                    "needs_confirmation": False,
-                },
-            )
-        return httpx.Response(500, json={"detail": "Backend crashed"})
+    # If HTTP /confirm returns 500, user_confirmed must stay False so ConfidenceGuardMiddleware still blocks writes
+    def fail_confirm_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/confirm":
+            return httpx.Response(500, json={"detail": "Confirm service down"})
+        raise AssertionError(f"Write should have been blocked, got {request.url}")
 
     fail_provider = HttpLedgerProvider(
         api_config=cfg,
-        client=httpx.Client(transport=httpx.MockTransport(fail_500_handler), base_url=cfg.base_url),
+        client=httpx.Client(transport=httpx.MockTransport(fail_confirm_handler), base_url=cfg.base_url),
     )
     fail_model = FakeToolCallingChatModel(
         responses=[
-            AIMessage(content="", tool_calls=[tool_call("c1", "user_exists", {"name": "Naman"})]),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    tool_call(
+                        "c1",
+                        "confirm",
+                        {"question": "Confirm?", "options": ["Naman", "Cancel"], "reason": "low_confidence"},
+                    )
+                ],
+            ),
             AIMessage(content="", tool_calls=[tool_call("c2", "borrow_money", {"name": "Naman", "amount": 500})]),
             AIMessage(
                 content="",
-                tool_calls=[outcome_call("c3", "error", "error", "Ledger service returned HTTP 500.")],
+                tool_calls=[outcome_call("c3", "error", "error", "Confirmation service failed.")],
             ),
         ]
     )
     err_res = MunimAgent(provider=fail_provider, model=fail_model).process(
-        "add 500 rs to Naman's account", confidence=0.95
+        "add 500 rs to Naman's account", confidence=0.40
     )
     assert err_res.status == "error"
-    assert err_res.actions_taken[-1].tool == "borrow_money"
-    assert err_res.actions_taken[-1].success is False
-    assert err_res.actions_taken[-1].result["error"] is True
+    assert err_res.actions_taken[0].tool == "confirm"
+    assert err_res.actions_taken[0].success is False
+    assert err_res.actions_taken[1].tool == "borrow_money"
+    assert err_res.actions_taken[1].success is False
+    assert err_res.actions_taken[1].result["blocked"] is True
 
 
 def test_build_provider_factory(tmp_path: Path) -> None:
@@ -345,7 +400,12 @@ def test_mock_ledger_server_smoke(tmp_path: Path) -> None:
     finally:
         sys.path.pop(0)
 
-    handler_cls = make_handler(InMemoryLedgerProvider(initial_users=["Naman"]))
+    handler_cls = make_handler(
+        InMemoryLedgerProvider(
+            initial_users=["Naman"],
+            confirm_handler=lambda q, opts, r: "Vikram",
+        )
+    )
 
     def in_process_transport(request: httpx.Request) -> httpx.Response:
         raw_target = request.url.raw_path.decode("ascii")
@@ -382,6 +442,10 @@ def test_mock_ledger_server_smoke(tmp_path: Path) -> None:
     with HttpLedgerProvider(cfg, client=client) as provider:
         created = provider.create_user("Vikram")
         assert created.created is True
+
+        confirmed = provider.confirm("Create Vikram?", ["Vikram", "Cancel"], reason="new_user")
+        assert confirmed.confirmed is True
+        assert confirmed.selected_option == "Vikram"
 
         txn = provider.borrow_money("Vikram", 250, reason="lunch")
         assert txn.balance_after == 250.0

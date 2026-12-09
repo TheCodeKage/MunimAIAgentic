@@ -390,3 +390,47 @@ def test_single_string_names_coercion_and_multi_turn_thread_isolation() -> None:
     assert res2_done.data["transaction"]["balance_after"] == 50.0
     assert [a.tool for a in res2_done.actions_taken] == ["borrow_money", "confirm", "borrow_money"]
 
+
+def test_synchronous_provider_confirm_handler_completes_without_interrupt() -> None:
+    provider = InMemoryLedgerProvider(
+        initial_users=["Naman", "Raman"],
+        confirm_handler=lambda q, opts, reason: "Raman",
+    )
+    fake_model = FakeToolCallingChatModel(
+        responses=[
+            AIMessage(content="", tool_calls=[_tool_call("c1", "user_exists", {"name": "naman"})]),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    _tool_call(
+                        "c2",
+                        "confirm",
+                        {
+                            "question": "Did you mean Naman or Raman?",
+                            "options": ["Naman", "Raman", "Cancel"],
+                            "reason": "low_confidence",
+                        },
+                    )
+                ],
+            ),
+            AIMessage(
+                content="",
+                tool_calls=[_tool_call("c3", "borrow_money", {"name": "Raman", "amount": 500})],
+            ),
+            AIMessage(
+                content="",
+                tool_calls=[_outcome_call("c4", "completed", "borrow_money", "Added 500.0 Rs to Raman's account.")],
+            ),
+        ]
+    )
+    agent = MunimAgent(provider=provider, model=fake_model)
+
+    res = agent.process("add 500 rs to naman's account", confidence=0.55)
+    assert res.status == "completed"
+    assert res.action == "borrow_money"
+    assert res.data is not None
+    assert res.data["confirmation_result"]["selected_option"] == "Raman"
+    assert res.data["transaction"]["name"] == "Raman"
+    assert res.data["transaction"]["balance_after"] == 500.0
+    assert [a.tool for a in res.actions_taken] == ["user_exists", "confirm", "borrow_money"]
+

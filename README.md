@@ -67,7 +67,7 @@ python examples\cli_demo.py
 | --- | --- | --- |
 | `user_exists` | `name: str` | Fuzzy-match a user against the ledger and return candidate scores. |
 | `create_user` | `name: str` | Create a new user account with `0.0` initial balance. |
-| `confirm` | `question: str, options: list[str], reason: str` | Pause the agent via LangGraph `interrupt()` for user confirmation/disambiguation. |
+| `confirm` | `question: str, options: list[str], reason: str` | Delegates confirmation/disambiguation to `provider.confirm(...)` (`InMemoryLedgerProvider` prompts via `confirm_handler` or pauses via LangGraph `interrupt()`). |
 | `borrow_money` | `name: str, amount: float, reason: str \| None` | Add `+amount` to the user's tab. |
 | `return_money` | `name: str, amount: float, reason: str \| None` | Subtract `-amount` from the user's tab. |
 | `get_record` | `names: list[str] \| None, start_date: str \| None, end_date: str \| None` | Fetch transaction records (all users if `names` is empty/omitted, optional `YYYY-MM-DD` range). |
@@ -81,7 +81,7 @@ python examples\cli_demo.py
 from munim_agent import LedgerProvider, MunimAgent, MunimConfig
 
 class MySqlLedgerProvider:
-    # Implement user_exists, create_user, borrow_money, return_money, get_record, get_balance
+    # Implement user_exists, create_user, borrow_money, return_money, get_record, get_balance, confirm
     ...
 
 provider: LedgerProvider = MySqlLedgerProvider()
@@ -139,6 +139,7 @@ To enable the HTTP provider, set `MUNIM_LEDGER_PROVIDER=http` (and optionally `M
 | `return_money` | `POST /transactions/return` | Body: `{"name", "amount", "reason"?}` | `TransactionRecord` |
 | `get_record` | `GET /records` | Query: `names` (repeated, omitted for all), `start_date`?, `end_date`? | `GetRecordsResult` (`names`, `start_date`, `end_date`, `count`, `records`) |
 | `get_balance` | `GET /balances` | Query: `names` (repeated, omitted for all) | `GetBalanceResult` (`names`, `balances`, `total_balance`) |
+| `confirm` | `POST /confirm` (`timeout_seconds: 120`) | Body: `{"question", "options", "reason"}` | `ConfirmResult` (`confirmed`, `cancelled`?, `selected_option`?) |
 
 ### HTTP Error Mapping
 
@@ -150,7 +151,7 @@ To enable the HTTP provider, set `MUNIM_LEDGER_PROVIDER=http` (and optionally `M
 
 ## Mock Server
 
-A stdlib reference server implementing all 6 routes in `ledger_api.yaml` is included at `examples/mock_ledger_server.py`:
+A stdlib reference server implementing all 7 routes in `ledger_api.yaml` is included at `examples/mock_ledger_server.py`:
 
 ```powershell
 # Terminal 1: start the mock ledger API on http://127.0.0.1:8000/api

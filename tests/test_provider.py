@@ -139,3 +139,24 @@ def test_get_balance_all_and_filtered() -> None:
     assert len(filtered.balances) == 1
     assert filtered.balances[0].balance == 300.0
     assert filtered.total_balance == 300.0
+
+
+def test_in_memory_provider_confirm_handler() -> None:
+    calls: list[tuple[str, list[str], str]] = []
+
+    def pick_raman(question: str, options: list[str], reason: str) -> str:
+        calls.append((question, options, reason))
+        return "Raman"
+
+    provider = InMemoryLedgerProvider(initial_users=["Naman", "Raman"], confirm_handler=pick_raman)
+    res = provider.confirm("Did you mean Naman or Raman?", ["Naman", "Raman", "Cancel"], reason="low_confidence")
+    assert res.confirmed is True
+    assert res.cancelled is False
+    assert res.selected_option == "Raman"
+    assert calls == [("Did you mean Naman or Raman?", ["Naman", "Raman", "Cancel"], "low_confidence")]
+
+    cancel_provider = InMemoryLedgerProvider(confirm_handler=lambda q, o, r: "Cancel")
+    cancel_res = cancel_provider.confirm("Confirm?", ["Yes", "Cancel"])
+    assert cancel_res.confirmed is False
+    assert cancel_res.cancelled is True
+    assert cancel_res.selected_option == "Cancel"
