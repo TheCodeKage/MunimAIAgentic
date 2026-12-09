@@ -132,7 +132,7 @@ def test_api_health_and_text_process_with_shaky_words() -> None:
         assert body2["data"]["transaction"]["balance_after"] == 500.0
 
 
-def test_api_audio_transcribe_and_process_end_to_end() -> None:
+def test_api_audio_transcribe_and_process_end_to_end(caplog) -> None:
     provider = InMemoryLedgerProvider(
         initial_users=["Naman", "Raman"],
         confirm_handler=lambda q, opts, r: "Raman",
@@ -172,13 +172,14 @@ def test_api_audio_transcribe_and_process_end_to_end() -> None:
     service = MunimService(provider=provider, model=model, transcriber=transcriber)
     app = create_app(service=service, max_audio_mb=1)
 
-    with TestClient(app) as client:
+    with caplog.at_level("INFO", logger="munim_api"), TestClient(app) as client:
         t_resp = client.post(
             "/v1/audio/transcribe",
             files={"file": ("note.ogg", b"ogg-bytes", "audio/ogg")},
             data={"lang": "hi"},
         )
         assert t_resp.status_code == 200
+        assert "Received audio file 'note.ogg' (9 bytes, lang=hi)" in caplog.text
         assert t_resp.json()["transcript"] == "naman ko 500 diye"
         assert transcriber.calls[0]["lang"] == "hi"
 

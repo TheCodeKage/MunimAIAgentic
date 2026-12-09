@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from munim_agent.schemas import AgentResponse
 from munim_agent.stt import TranscriptionResult
@@ -44,3 +44,50 @@ class HealthResponse(BaseModel):
     ledger_provider: str
     stt_model_size: str
     stt_loaded: bool
+
+
+class VoiceMetadata(BaseModel):
+    """Multipart metadata JSON sent by Server A on POST /v1/voice."""
+
+    model_config = ConfigDict(extra="allow")
+
+    correlationId: str = Field(..., min_length=1)
+    voiceNoteId: str = Field(..., min_length=1)
+    whatsappMessageId: str = Field(..., min_length=1)
+    senderNumber: str | None = None
+    messageTimestamp: str | None = None
+    mimeType: str | None = None
+
+
+class VoiceAcceptedResponse(BaseModel):
+    """Immediate 202 acknowledgement returned to Server A."""
+
+    accepted: bool = True
+    duplicate: bool = False
+    correlationId: str
+    voiceNoteId: str
+    status: str
+
+
+class ConfirmationCallbackRequest(BaseModel):
+    """Owner confirmation decision forwarded by Server A."""
+
+    confirmation_id: str | None = None
+    request_id: str | None = None
+    status: Literal["confirmed", "cancelled", "expired", "rejected"] | None = None
+    selected_option: str | None = None
+    choice: str | None = None
+
+
+class JobStatusResponse(BaseModel):
+    """Observable status of an async voice processing job."""
+
+    correlationId: str
+    voiceNoteId: str
+    whatsappMessageId: str
+    status: str
+    confirmation_id: str | None = None
+    transcript: str | None = None
+    replyText: str | None = None
+    error: str | None = None
+    callback_delivered: bool = False

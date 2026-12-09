@@ -77,9 +77,9 @@ class MunimConfig(BaseModel):
         default=True,
         description="When True, any non-empty low_confidence_words forces low-confidence confirmation.",
     )
-    ledger_provider: Literal["memory", "http", "custom"] = Field(
+    ledger_provider: Literal["memory", "http", "server_a", "custom"] = Field(
         default="memory",
-        description="Ledger provider backend ('memory', 'http', or 'custom').",
+        description="Ledger provider backend ('memory', 'http', 'server_a', or 'custom').",
     )
     ledger_api_config_path: str = Field(
         default="ledger_api.yaml",

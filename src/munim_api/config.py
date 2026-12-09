@@ -32,6 +32,28 @@ class ApiConfig(BaseModel):
         default_factory=list,
         description="Allowed CORS origins (comma-separated in MUNIM_API_CORS_ORIGINS).",
     )
+    api_key: str | None = Field(
+        default=None,
+        description="Optional shared API key required on Server A -> Server B requests.",
+    )
+    api_key_header: str = Field(
+        default="X-API-Key",
+        description="Header name inspected for MUNIM_API_KEY.",
+    )
+    voice_audio_field: str = Field(
+        default="audio",
+        description="Multipart form field name containing the uploaded OGG audio file.",
+    )
+    voice_metadata_field: str = Field(
+        default="metadata",
+        description="Multipart form field name containing Server A's JSON metadata part.",
+    )
+    worker_threads: int = Field(
+        default=2,
+        ge=1,
+        le=32,
+        description="Background threadpool size for async voice processing jobs.",
+    )
 
     @classmethod
     def from_env(cls, dotenv_path: str | None = None) -> "ApiConfig":
@@ -39,6 +61,7 @@ class ApiConfig(BaseModel):
         load_dotenv(dotenv_path=dotenv_path)
         defaults = cls()
         raw_cors = os.getenv("MUNIM_API_CORS_ORIGINS")
+        raw_api_key = (os.getenv("MUNIM_API_KEY") or "").strip() or None
         return cls(
             host=os.getenv("MUNIM_API_HOST", defaults.host),
             port=int(os.getenv("MUNIM_API_PORT", str(defaults.port))),
@@ -46,4 +69,9 @@ class ApiConfig(BaseModel):
             reload=_parse_bool(os.getenv("MUNIM_API_RELOAD"), defaults.reload),
             log_level=os.getenv("MUNIM_API_LOG_LEVEL", defaults.log_level).strip().lower(),
             cors_origins=_parse_csv(raw_cors) if raw_cors is not None else list(defaults.cors_origins),
+            api_key=raw_api_key,
+            api_key_header=os.getenv("MUNIM_API_KEY_HEADER", defaults.api_key_header).strip() or defaults.api_key_header,
+            voice_audio_field=os.getenv("MUNIM_VOICE_AUDIO_FIELD", defaults.voice_audio_field).strip() or defaults.voice_audio_field,
+            voice_metadata_field=os.getenv("MUNIM_VOICE_METADATA_FIELD", defaults.voice_metadata_field).strip() or defaults.voice_metadata_field,
+            worker_threads=int(os.getenv("MUNIM_API_WORKERS", str(defaults.worker_threads))),
         )

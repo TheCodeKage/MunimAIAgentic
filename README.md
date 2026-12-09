@@ -300,6 +300,9 @@ Start the FastAPI service after installing `.[all]` (or `.[api,stt]`):
 | `/v1/threads/{thread_id}/resume` | `POST` | JSON: `{selection}` | `AgentResponse` |
 | `/v1/audio/transcribe` | `POST` | Multipart: `file`, `lang` (`auto` \| `hi` \| `en`) | `TranscriptionResult` |
 | `/v1/audio/process` | `POST` | Multipart: `file`, `lang` (`auto` \| `hi` \| `en`), `thread_id?` | `AudioProcessResponse` (`transcription`, `result`) |
+| `/v1/voice` | `POST` | Multipart (`audio`, `metadata` JSON from Server A, optional `lang`) | `202 Accepted` (`VoiceAcceptedResponse`; runs async + posts callback to Server A) |
+| `/v1/confirmations/callback` | `POST` | JSON: `{confirmation_id?, request_id?, status?, selected_option?}` | `202 Accepted` (`JobStatusResponse`; resumes thread & delivers callback) |
+| `/v1/jobs/{correlation_id}` | `GET` | — | `JobStatusResponse` |
 
 Example request:
 
@@ -308,6 +311,60 @@ curl.exe -X POST http://localhost:8001/v1/audio/process `
   -F "file=@voice_note.ogg" `
   -F "lang=hi"
 ```
+
+---
+
+## Server A ↔ Server B Integration
+
+To connect this FastAPI server (**Server B**) with the Node/Supabase WhatsApp gateway (**Server A**):
+
+### Server B `.env`
+
+```env
+MUNIM_LEDGER_PROVIDER=server_a
+MUNIM_LEDGER_API_CONFIG=server_a_api.yaml
+INTERNAL_API_KEY=<same-secret-as-Server-A-INTERNAL_API_KEY>
+
+# Match Server A's SERVER_B_API_KEY / SERVER_B_API_KEY_HEADER (optional)
+MUNIM_API_KEY=<shared-server-b-key>
+MUNIM_API_KEY_HEADER=X-API-Key
+
+MUNIM_API_PORT=8001
+```
+
+Endpoint URLs and `confirmation_ttl_seconds` live in [`server_a_api.yaml`](server_a_api.yaml).
+
+### Server A `.env`
+
+```env
+SERVER_B_VOICE_ENDPOINT=http://localhost:8001/v1/voice
+SERVER_B_API_KEY=<same-as-MUNIM_API_KEY>
+SERVER_B_API_KEY_HEADER=X-API-Key
+SERVER_B_AUDIO_FIELD_NAME=audio
+SERVER_B_METADATA_FIELD_NAME=metadata
+SERVER_B_RESULT_CALLBACK_PATH=/api/internal/server-b/results
+```
+
+### Confirmation Reply Forwarding (Server A → Server B)
+
+When Server B needs disambiguation or low-confidence confirmation, it calls Server A's `POST /api/internal/confirm` (receiving `{confirmation_id, status: "pending", expires_at}`), pauses the job (`status: "awaiting_confirmation"`), and waits to send the final `/api/internal/server-b/results` callback until the owner replies.
+
+In Server A, once the owner replies on WhatsApp to a pending confirmation, forward the decision to Server B:
+
+```http
+POST http://localhost:8001/v1/confirmations/callback
+X-API-Key: <MUNIM_API_KEY>
+Content-Type: application/json
+
+{
+  "confirmation_id": "<confirmation_id>",
+  "request_id": "<correlationId>",
+  "status": "confirmed",
+  "selected_option": "Naman"
+}
+```
+
+Server B then resumes the paused agent thread, calls `/api/internal/transactions/borrow` (or `return`) with `amount_paise`, `whatsapp_message_id`, and `confirmation_id`, and delivers the final `replyText` to Server A's `/api/internal/server-b/results`.
 
 ---
 

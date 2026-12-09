@@ -8,6 +8,7 @@ from typing import Any
 from munim_agent.config import MunimConfig
 from munim_agent.http_provider import HttpLedgerProvider
 from munim_agent.provider import ConfirmHandler, InMemoryLedgerProvider, LedgerProvider
+from munim_agent.server_a import ServerALedgerProvider
 
 
 def _load_custom_provider(dotted_path: str | None) -> LedgerProvider:
@@ -35,6 +36,8 @@ def build_provider(
     """Instantiate the configured LedgerProvider."""
     if config.ledger_provider == "http":
         return HttpLedgerProvider.from_yaml(config.ledger_api_config_path)
+    if config.ledger_provider == "server_a":
+        return ServerALedgerProvider.from_yaml(config.ledger_api_config_path)
     if config.ledger_provider == "custom":
         return _load_custom_provider(config.ledger_provider_class)
 

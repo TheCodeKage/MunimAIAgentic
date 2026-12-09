@@ -83,6 +83,7 @@ class ConfirmationRequest(BaseModel):
     question: str
     options: list[str] = Field(..., min_length=1)
     reason: str
+    confirmation_id: str | None = None
 
 
 class ConfirmResult(BaseModel):

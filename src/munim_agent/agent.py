@@ -336,10 +336,12 @@ class MunimAgent:
             payload = getattr(first_interrupt, "value", first_interrupt)
             if not isinstance(payload, dict):
                 payload = {"question": str(payload), "options": ["Confirm", "Cancel"], "reason": "confirmation"}
+            raw_conf_id = payload.get("confirmation_id")
             confirmation = ConfirmationRequest(
                 question=str(payload.get("question", "Please confirm:")),
                 options=[str(opt) for opt in payload.get("options", ["Confirm", "Cancel"])],
                 reason=str(payload.get("reason", "clarification")),
+                confirmation_id=str(raw_conf_id) if raw_conf_id is not None else None,
             )
             return AgentResponse(
                 status="needs_confirmation",
