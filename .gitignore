@@ -34,6 +34,12 @@ htmlcov/
 *.sqlite3
 *.log
 
+# Local test media
+*.ogg
+*.wav
+*.mp3
+*.m4a
+
 # IDE and OS files
 .idea/
 .vscode/

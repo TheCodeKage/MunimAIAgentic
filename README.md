@@ -39,10 +39,15 @@ It accepts natural-language ledger commands alongside an ASR/NLU `confidence` sc
 python -m venv .venv
 .venv\Scripts\Activate.ps1
 
-# 2. Install package with dev dependencies
-pip install -e ".[dev]"
+# 2. Install package with STT, FastAPI, and dev dependencies
+pip install -e ".[all,dev]"
 
-# 3. Copy environment template (optional)
+# Or install only what you need:
+# pip install -e .              # Core text agent library only
+# pip install -e ".[stt]"       # Core library + faster-whisper STT
+# pip install -e ".[api]"       # Core library + FastAPI wrapper
+
+# 3. Copy environment template (all settings live in .env; endpoint URLs live in ledger_api.yaml)
 copy .env.example .env
 ```
 
@@ -238,6 +243,70 @@ $env:MUNIM_LEDGER_PROVIDER="http"
   },
   "error": null
 }
+```
+
+---
+
+## Library Usage (`MunimService`)
+
+`munim_agent` can be imported directly as a Python library combining `faster-whisper` STT, `LedgerProvider`, and `MunimAgent`:
+
+```python
+from munim_agent import MunimConfig, MunimService, STTConfig
+
+with MunimService(
+    config=MunimConfig.from_env(),
+    stt_config=STTConfig(model_size="small", shaky_threshold=0.5),
+    initial_users=["Naman", "Raman"],
+) as service:
+    # Text + confidence
+    res = service.process_text("Naman ko 500 diye", confidence=0.92)
+    print(res.to_json())
+
+    # Audio bytes -> Whisper STT (with shaky-word detection) -> MunimAgent
+    audio_bytes = open("voice_note.ogg", "rb").read()
+    transcription, agent_res = service.process_audio_bytes(audio_bytes, filename="voice_note.ogg", lang="hi")
+    print(transcription.model_dump_json(indent=2))
+    print(agent_res.to_json())
+```
+
+### Whisper STT (`STTConfig`)
+
+Configured via `STTConfig` or environment variables (`MUNIM_STT_MODEL_SIZE`, `MUNIM_STT_DEVICE`, `MUNIM_STT_COMPUTE_TYPE`, `MUNIM_STT_SHAKY_THRESHOLD`, `MUNIM_STT_BEAM_SIZE`, `MUNIM_STT_PRELOAD`):
+- `lang="hi"` (or `"hinglish"`) passes `initial_prompt` to nudge Whisper toward romanized Hinglish.
+- `lang="auto"` / `None` lets Whisper auto-detect the language.
+- Any word with probability `< shaky_threshold` is returned in `low_confidence_words`; when `MUNIM_TREAT_SHAKY_WORDS_AS_LOW_CONFIDENCE=true`, non-empty `low_confidence_words` triggers low-confidence confirmation even if overall `confidence` is above `0.75`.
+
+---
+
+## FastAPI Wrapper (`munim_api`)
+
+Start the FastAPI service after installing `.[all]` (or `.[api,stt]`):
+
+```powershell
+# Using the installed script (reads MUNIM_API_HOST / MUNIM_API_PORT, default 0.0.0.0:8001)
+.venv\Scripts\munim-api
+
+# Or directly with uvicorn
+.venv\Scripts\python.exe -m uvicorn munim_api.main:app --host 0.0.0.0 --port 8001
+```
+
+### Endpoints
+
+| Endpoint | Method | Request | Response |
+| --- | --- | --- | --- |
+| `/health` | `GET` | — | `HealthResponse` (`llm_provider`, `model_name`, `ledger_provider`, `stt_model_size`, `stt_loaded`) |
+| `/v1/text/process` | `POST` | JSON: `{text, confidence, thread_id?, low_confidence_words?}` | `AgentResponse` |
+| `/v1/threads/{thread_id}/resume` | `POST` | JSON: `{selection}` | `AgentResponse` |
+| `/v1/audio/transcribe` | `POST` | Multipart: `file`, `lang` (`auto` \| `hi` \| `en`) | `TranscriptionResult` |
+| `/v1/audio/process` | `POST` | Multipart: `file`, `lang` (`auto` \| `hi` \| `en`), `thread_id?` | `AudioProcessResponse` (`transcription`, `result`) |
+
+Example request:
+
+```powershell
+curl.exe -X POST http://localhost:8001/v1/audio/process `
+  -F "file=@voice_note.ogg" `
+  -F "lang=hi"
 ```
 
 ---

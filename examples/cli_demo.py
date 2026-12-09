@@ -35,9 +35,10 @@ def _cli_confirm_handler(question: str, options: list[str], reason: str) -> str:
 
 def main() -> None:
     config = MunimConfig.from_env()
+    seeded_users = config.initial_users or ["Naman", "Raman", "Priya", "Amit"]
     provider = build_provider(
         config,
-        initial_users=["Naman", "Raman", "Priya", "Amit"],
+        initial_users=seeded_users,
         confirm_handler=_cli_confirm_handler,
     )
     agent = MunimAgent(provider=provider, config=config)
@@ -46,8 +47,10 @@ def main() -> None:
     print(f"Model: {config.provider}:{config.model_name} (low-confidence < {config.low_confidence_threshold})")
     if config.ledger_provider == "http":
         print(f"Provider: http (config: {config.ledger_api_config_path})")
+    elif config.ledger_provider == "custom":
+        print(f"Provider: custom ({config.ledger_provider_class})")
     else:
-        print("Provider: memory (seeded users: Naman, Raman, Priya, Amit)")
+        print(f"Provider: memory (seeded users: {', '.join(seeded_users)})")
     print("Hinglish supported, e.g. 'Naman ko 500 diye | 0.9'")
     print("Enter '<text> | <confidence>' or '<text>' (type 'exit' to quit).\n")
 

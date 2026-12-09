@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import json
+import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
+from dotenv import load_dotenv
+
+from munim_agent.config import MunimConfig
 from munim_agent.provider import ConfirmHandler, InMemoryLedgerProvider
 
 
@@ -126,20 +130,33 @@ def make_server(
     port: int = 8000,
     provider: InMemoryLedgerProvider | None = None,
     confirm_handler: ConfirmHandler | None = None,
+    initial_users: list[str] | None = None,
 ) -> ThreadingHTTPServer:
     """Create a ThreadingHTTPServer exposing the default ledger_api.yaml routes."""
     resolved_provider = provider or InMemoryLedgerProvider(
-        initial_users=["Naman", "Raman", "Priya", "Amit"],
+        initial_users=initial_users if initial_users is not None else ["Naman", "Raman", "Priya", "Amit"],
         confirm_handler=confirm_handler,
     )
     return ThreadingHTTPServer((host, port), make_handler(resolved_provider))
 
 
 def main() -> None:
-    server = make_server(confirm_handler=_stdin_confirm_handler)
-    host, port = server.server_address
+    load_dotenv()
+    config = MunimConfig.from_env()
+    bind_host = os.getenv("MUNIM_MOCK_SERVER_HOST", "127.0.0.1")
+    bind_port = int(os.getenv("MUNIM_MOCK_SERVER_PORT", "8000"))
+    seeded_users = config.initial_users or ["Naman", "Raman", "Priya", "Amit"]
+
+    server = make_server(
+        host=bind_host,
+        port=bind_port,
+        confirm_handler=_stdin_confirm_handler,
+        initial_users=seeded_users,
+    )
+    host = server.server_address[0]
+    port = server.server_address[1]
     print(f"Mock ledger API listening on http://{host}:{port}/api")
-    print("Seeded users: Naman, Raman, Priya, Amit")
+    print(f"Seeded users: {', '.join(seeded_users)}")
     print("Press Ctrl+C to stop.")
     try:
         server.serve_forever()

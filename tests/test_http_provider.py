@@ -12,7 +12,7 @@ from langchain_core.messages import AIMessage
 from pydantic import ValidationError
 import pytest
 
-from fakes import FakeToolCallingChatModel, outcome_call, tool_call
+from tests.fakes import FakeToolCallingChatModel, outcome_call, tool_call
 from munim_agent import (
     HttpLedgerProvider,
     InMemoryLedgerProvider,

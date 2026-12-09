@@ -1,4 +1,4 @@
-"""MunimAgentic: LangChain agentic ledger system with confidence-aware confirmation."""
+"""MunimAgentic: LangChain agentic ledger library with Whisper STT and confidence-aware confirmation."""
 
 from munim_agent.agent import MunimAgent
 from munim_agent.config import MunimConfig
@@ -22,6 +22,15 @@ from munim_agent.schemas import (
     UserExistsResult,
     UserMatch,
 )
+from munim_agent.service import MunimService
+from munim_agent.stt import (
+    ShakyWord,
+    STTConfig,
+    STTError,
+    Transcriber,
+    TranscriptionResult,
+    WhisperTranscriber,
+)
 
 __all__ = [
     "ActionRecord",
@@ -42,9 +51,16 @@ __all__ = [
     "LedgerProviderError",
     "MunimAgent",
     "MunimConfig",
+    "MunimService",
+    "STTConfig",
+    "STTError",
+    "ShakyWord",
     "TransactionRecord",
+    "Transcriber",
+    "TranscriptionResult",
     "UserExistsResult",
     "UserMatch",
+    "WhisperTranscriber",
     "build_chat_model",
     "build_provider",
 ]

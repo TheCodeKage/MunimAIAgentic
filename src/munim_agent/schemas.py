@@ -126,6 +126,7 @@ class InputMetadata(BaseModel):
     text: str
     confidence: float = Field(..., ge=0.0, le=1.0)
     confidence_level: Literal["low", "high"]
+    low_confidence_words: list[tuple[str, float]] = Field(default_factory=list)
 
 
 class AgentResponse(BaseModel):

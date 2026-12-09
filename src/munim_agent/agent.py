@@ -82,14 +82,23 @@ class MunimAgent:
     def _confidence_level(self, confidence: float) -> str:
         return "low" if confidence < self.config.low_confidence_threshold else "high"
 
-    def _format_user_message(self, text: str, confidence: float) -> str:
-        level = self._confidence_level(confidence)
-        payload = {
+    def _format_user_message(
+        self,
+        text: str,
+        confidence: float,
+        is_low: bool,
+        low_confidence_words: list[tuple[str, float]] | None = None,
+    ) -> str:
+        payload: dict[str, Any] = {
             "text": text,
             "confidence": round(confidence, 4),
-            "confidence_level": level,
+            "confidence_level": "low" if is_low else "high",
             "low_confidence_threshold": self.config.low_confidence_threshold,
         }
+        if low_confidence_words:
+            payload["low_confidence_words"] = [
+                {"word": word, "probability": prob} for word, prob in low_confidence_words
+            ]
         return (
             "Process the following ledger request.\n"
             f"Input Metadata: {json.dumps(payload)}\n"
@@ -111,22 +120,37 @@ class MunimAgent:
         text: str,
         confidence: float,
         thread_id: str | None = None,
+        low_confidence_words: list[tuple[str, float]] | None = None,
     ) -> AgentResponse:
         """Process a natural language ledger request with its confidence score."""
         validated = AgentInput(text=text, confidence=confidence, thread_id=thread_id)
         resolved_thread_id = validated.thread_id or str(uuid.uuid4())
-        is_low = validated.confidence < self.config.low_confidence_threshold
+        shaky = list(low_confidence_words or [])
+        is_low = (validated.confidence < self.config.low_confidence_threshold) or (
+            self.config.treat_shaky_words_as_low_confidence and bool(shaky)
+        )
 
         input_meta = InputMetadata(
             text=validated.text,
             confidence=validated.confidence,
             confidence_level="low" if is_low else "high",
+            low_confidence_words=shaky,
         )
         self._thread_inputs[resolved_thread_id] = input_meta
         self._turn_message_offsets[resolved_thread_id] = self._existing_message_count(resolved_thread_id)
 
         graph_input = {
-            "messages": [{"role": "user", "content": self._format_user_message(validated.text, validated.confidence)}],
+            "messages": [
+                {
+                    "role": "user",
+                    "content": self._format_user_message(
+                        validated.text,
+                        validated.confidence,
+                        is_low=is_low,
+                        low_confidence_words=shaky,
+                    ),
+                }
+            ],
             "input_text": validated.text,
             "confidence": validated.confidence,
             "is_low_confidence": is_low,

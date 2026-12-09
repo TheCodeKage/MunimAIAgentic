@@ -8,7 +8,7 @@ from langchain_core.messages import AIMessage
 from pydantic import ValidationError
 import pytest
 
-from fakes import FakeToolCallingChatModel, outcome_call as _outcome_call, tool_call as _tool_call
+from tests.fakes import FakeToolCallingChatModel, outcome_call as _outcome_call, tool_call as _tool_call
 from munim_agent import AgentResponse, InMemoryLedgerProvider, MunimAgent, MunimConfig
 
 
